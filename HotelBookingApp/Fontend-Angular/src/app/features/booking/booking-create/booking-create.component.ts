@@ -75,7 +75,7 @@ export class BookingCreateComponent implements OnInit, OnDestroy {
   promoDiscount      = signal(0);
   useWallet          = signal(false);
   showTopUp          = signal(false);
- 
+  payCancellationFee = signal(false);
   resumeTimeLeft     = signal('');
   resumeExpired      = signal(false);
   private resumeTimer: any;
@@ -84,6 +84,7 @@ export class BookingCreateComponent implements OnInit, OnDestroy {
     this.useWallet.set(checked);
     if (checked) {
       const balance = this.walletInfo()?.balance ?? 0;
+      const maxUsable = Math.max(0, this.baseTotal() + this.gstAmount() + this.cancellationFeeAmount() - this.promoDiscount());
       const autoAmount = Math.min(balance, maxUsable);
       this.bookingForm.patchValue({ walletAmount: autoAmount });
       this.walletAmountSignal.set(autoAmount);
@@ -152,12 +153,17 @@ export class BookingCreateComponent implements OnInit, OnDestroy {
     if (!this.useWallet()) return 0;
     const entered = this.walletAmountSignal();
     const balance = this.walletInfo()?.balance ?? 0;
-  
+    const maxUsable = Math.max(0, this.baseTotal() + this.gstAmount() + this.cancellationFeeAmount() - this.promoDiscount());
+    return Math.min(entered, balance, maxUsable);
   });
 
-  
+  cancellationFeeAmount = computed(() =>
+    this.payCancellationFee() ? Math.round(this.baseTotal() * 0.10 * 100) / 100 : 0
+  );
 
-  
+  finalTotal = computed(() =>
+    Math.max(0, this.baseTotal() + this.gstAmount() - this.promoDiscount() - this.walletUsedAmount() + this.cancellationFeeAmount())
+  );
 
   // True when wallet covers the full remaining amount
   walletCoversAll = computed(() =>
@@ -482,7 +488,7 @@ export class BookingCreateComponent implements OnInit, OnDestroy {
       numberOfRooms:        v.numberOfRooms!,
       promoCodeUsed:        this.promoValid() ? v.promoCode ?? undefined : undefined,
       walletAmountToUse:    this.walletUsedAmount(),
-      
+      payCancellationFee:   this.payCancellationFee(),
     }).subscribe({
       next: res => {
         this.createdReservation.set(res);
