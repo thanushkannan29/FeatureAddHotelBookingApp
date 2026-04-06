@@ -43,7 +43,7 @@ export class GuestTransactionsComponent implements OnInit {
     if (tx.transactionType === 'WalletRefund') return 'account_balance_wallet';
     if (tx.status === 4) return 'replay';
     if (tx.status === 2) return 'check_circle';
-    
+    if (tx.status === 3) return 'cancel';
     return 'schedule';
   }
 

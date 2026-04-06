@@ -98,7 +98,30 @@ export class GuestReviewsComponent implements OnInit {
     return `${stay.hotelName} — ${stay.reservationCode}`;
   }
 
-
+  addReview() {
+    if (this.addForm.invalid) { this.addForm.markAllAsTouched(); return; }
+    this.isSaving.set(true);
+    const v = this.addForm.value;
+    const stay = this.completedStays().find(s => s.reservationId === v.reservationId);
+    this.reviewService.addReview({
+      hotelId:       stay?.hotelId ?? '',
+      reservationId: v.reservationId!,
+      rating:        v.rating!,
+      comment:       v.comment!,
+      imageUrl:      v.imageUrl || undefined,
+    }).subscribe({
+      next: () => {
+        this.toast.success('Review posted!');
+        this.addForm.reset({ rating: 5 });
+        this.showAddForm.set(false);
+        this.currentPage = 1;
+        this.paginator?.firstPage();
+        this.load();
+        this.isSaving.set(false);
+      },
+      error: () => this.isSaving.set(false),
+    });
+  }
 
   startEdit(r: MyReviewsResponseDto) {
     this.editingId.set(r.reviewId);

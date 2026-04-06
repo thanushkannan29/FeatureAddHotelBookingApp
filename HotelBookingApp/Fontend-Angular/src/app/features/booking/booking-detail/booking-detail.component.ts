@@ -187,6 +187,23 @@ export class BookingDetailComponent implements OnInit, OnDestroy {
     });
   }
 
+  cancel() {
+    if (this.cancelForm.invalid) { this.cancelForm.markAllAsTouched(); return; }
+    this.isCancelling.set(true);
+    const res = this.reservation()!;
+    this.bookingService.cancelReservation(res.reservationCode, {
+      reason: this.cancelForm.get('reason')!.value!,
+    }).subscribe({
+      next: () => {
+        this.toast.success('Reservation cancelled. Refund will be credited to your wallet if applicable.');
+        this.reservation.update(r => r ? { ...r, status: 'Cancelled' } : r);
+        this.showCancelForm.set(false);
+        this.isCancelling.set(false);
+        if (this.timer) clearInterval(this.timer);
+      },
+      error: () => this.isCancelling.set(false),
+    });
+  }
 
   async downloadPdf() {
     const res = this.reservation();
@@ -211,7 +228,7 @@ export class BookingDetailComponent implements OnInit, OnDestroy {
       // ── Status badge ─────────────────────────────────────────────────────
       const statusColor: Record<string, [number,number,number]> = {
         Confirmed: [46,125,50], Pending: [245,127,23],
-        
+        Cancelled: [198,40,40], Completed: [21,101,192], NoShow: [97,97,97]
       };
       const [r, g, b] = statusColor[res.status] ?? [97,97,97];
       doc.setFillColor(r, g, b);
@@ -265,7 +282,12 @@ export class BookingDetailComponent implements OnInit, OnDestroy {
       const nights = Math.round((new Date(res.checkOutDate).getTime() - new Date(res.checkInDate).getTime()) / 86400000);
       row('Nights:', String(nights), col2, y);
       y += 7;
-      
+      if (res.cancellationFeePaid) {
+        doc.setFontSize(8); doc.setFont('helvetica', 'normal'); doc.setTextColor(46,125,50);
+        doc.text('🛡 Cancellation Protection Active', col1, y);
+        doc.setTextColor(30,30,30);
+        y += 6;
+      }
       y += 6;
 
       // ── Price Breakdown ───────────────────────────────────────────────────
@@ -284,7 +306,8 @@ export class BookingDetailComponent implements OnInit, OnDestroy {
       if (res.gstAmount > 0) priceRow(`GST (${res.gstPercent}%)`, `Rs. ${res.gstAmount.toFixed(2)}`);
       if (res.discountAmount > 0) priceRow('Promo Discount', `-Rs. ${res.discountAmount.toFixed(2)}`, [46,125,50]);
       if (res.walletAmountUsed > 0) priceRow('Wallet Used', `-Rs. ${res.walletAmountUsed.toFixed(2)}`, [46,125,50]);
-      
+      if ((res as any).cancellationFeeAmount > 0) priceRow('Cancellation Protection', `+Rs. ${(res as any).cancellationFeeAmount.toFixed(2)}`, [21,101,192]);
+
       // Total line
       doc.setDrawColor(200,200,200); doc.line(col1, y - 2, W - margin, y - 2);
       doc.setFillColor(45, 58, 140);
@@ -337,5 +360,16 @@ export class BookingDetailComponent implements OnInit, OnDestroy {
       return `No refund — reservation already checked in or stay has passed`;
     }
 
-    
+    if (res.cancellationFeePaid) {
+      // With protection: full refund before check-in day, 50% on check-in day
+      if (days > 0) return `Full refund of ₹${res.totalAmount.toFixed(2)} — protection active, cancelled before check-in day`;
+      return `50% refund of ₹${(res.totalAmount * 0.5).toFixed(2)} — cancelled on check-in day (protection provides partial refund)`;
+    }
 
+    // Without protection — industry-standard tiered policy
+    if (days >= 7) return `Full refund of ₹${res.totalAmount.toFixed(2)} — free cancellation, 7+ days before check-in`;
+    if (days >= 3) return `50% refund of ₹${(res.totalAmount * 0.5).toFixed(2)} — cancelled 3–6 days before check-in`;
+    if (days >= 1) return `25% refund of ₹${(res.totalAmount * 0.25).toFixed(2)} — cancelled 1–2 days before check-in`;
+    return `No refund — cancelled on check-in day`;
+  }
+}

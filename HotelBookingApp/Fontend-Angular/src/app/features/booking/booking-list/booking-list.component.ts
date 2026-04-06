@@ -47,7 +47,7 @@ export class BookingListComponent implements OnInit, OnDestroy {
   private searchSubject = new Subject<string>();
 
   displayedColumns = ['reservationCode', 'hotelName', 'checkIn', 'checkOut', 'amount', 'status', 'actions'];
-  readonly statusTabs = ['All', 'Pending', 'Confirmed', 'Completed', 'elled', 'NoShow'];
+  readonly statusTabs = ['All', 'Pending', 'Confirmed', 'Completed', 'Cancelled', 'NoShow'];
   selectedStatus = 'All';
 
   ngOnInit() {

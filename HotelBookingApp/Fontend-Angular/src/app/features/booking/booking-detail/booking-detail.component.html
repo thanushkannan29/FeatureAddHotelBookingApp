@@ -81,7 +81,12 @@
               <span class="label">Booked On</span>
               <span class="value">{{ res.createdDate | date:'MMM d, y' }}</span>
             </div>
-            
+            @if (res.cancellationFeePaid) {
+              <div class="detail-item">
+                <span class="label">Cancellation</span>
+                <span class="value" style="color:#2e7d32"><mat-icon style="font-size:14px;vertical-align:middle">shield</mat-icon> Protection Active</span>
+              </div>
+            }
           </div>
 
           <!-- PDF Download -->
@@ -176,7 +181,19 @@
             }
           }
 
-          
+          @if (res.status === 'Cancelled' && !canPayNow(res)) {
+            <div class="expired-notice">
+              <mat-icon>event_busy</mat-icon>
+              This reservation was cancelled.
+              @if (res.walletAmountUsed > 0) {
+                @if (res.finalAmount === 0) {
+                  Full wallet payment of  has been refunded to your wallet.
+                } @else {
+                  Amount has been refunded in wallet.
+                }
+              }
+            </div>
+          }
 
           <!-- Assigned Rooms -->
           @if (res.rooms.length > 0) {
@@ -194,7 +211,53 @@
             </div>
           }
 
-          
+          <!-- Cancel Form -->
+          @if (canCancel(res)) {
+            <div class="action-section">
+              @if (!showCancelForm()) {
+                <button mat-stroked-button color="warn" (click)="showCancelForm.set(true)">
+                  <mat-icon>cancel</mat-icon> Cancel Reservation
+                </button>
+              } @else {
+                <div class="cancel-form-card">
+                  <h4>Cancel Reservation</h4>
+
+                  <!-- Refund preview -->
+                  <div class="refund-preview mb-3">
+                    <div [class]="getRefundPreview(res).startsWith('No refund') ? 'refund-preview-warn' : 'refund-preview-ok'">
+                      <mat-icon [style.color]="getRefundPreview(res).startsWith('No refund') ? '#c62828' : '#2e7d32'">
+                        {{ res.cancellationFeePaid ? 'shield' : 'info' }}
+                      </mat-icon>
+                      <span>{{ getRefundPreview(res) }}</span>
+                    </div>
+                    <p style="font-size:12px;color:#888;margin-top:4px;">Policy: {{ res.cancellationPolicyText }}</p>
+                  </div>
+
+                  <p class="cancel-warning">
+                    If you've already paid, the refund will be credited to your wallet automatically.
+                  </p>
+                  <form [formGroup]="cancelForm" (ngSubmit)="cancel()" class="cancel-form">
+                    <mat-form-field appearance="outline" class="w-full">
+                      <mat-label>Reason for cancellation</mat-label>
+                      <textarea matInput formControlName="reason" rows="3"></textarea>
+                      @if (cancelForm.get('reason')?.hasError('required') && cancelForm.get('reason')?.touched) {
+                        <mat-error>Reason is required</mat-error>
+                      }
+                    </mat-form-field>
+                    <div class="cancel-actions">
+                      <button mat-stroked-button type="button" (click)="showCancelForm.set(false)">
+                        Keep Booking
+                      </button>
+                      <button mat-flat-button color="warn" type="submit" [disabled]="isCancelling()">
+                        {{ isCancelling() ? 'Cancelling…' : 'Confirm Cancellation' }}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              }
+            </div>
+          }
+        </div>
 
       </div>
     } @else {

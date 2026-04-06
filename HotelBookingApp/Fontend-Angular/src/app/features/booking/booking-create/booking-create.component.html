@@ -136,7 +136,9 @@
                         @if (promoValid() === true) {
                           <mat-icon matSuffix style="color:#2e7d32">check_circle</mat-icon>
                         }
-                       
+                        @if (promoValid() === false) {
+                          <mat-icon matSuffix style="color:#c62828">cancel</mat-icon>
+                        }
                       </mat-form-field>
                       <button mat-raised-button color="accent" (click)="applyPromo()"
                               [disabled]="isValidatingPromo() || !bookingForm.get('promoCode')?.value">
@@ -191,7 +193,10 @@
                           <mat-label>Amount to use (₹)</mat-label>
                           <input matInput type="number" formControlName="walletAmount"
                                  [max]="walletInfo()!.balance" min="0" />
-                          
+                          <mat-hint>
+                            Available: ₹{{ walletInfo()!.balance | number:'1.2-2' }} ·
+                            Max usable: ₹{{ (baseTotal() + gstAmount() + cancellationFeeAmount() - promoDiscount()) | number:'1.2-2' }}
+                          </mat-hint>
                         </mat-form-field>
                         <button mat-stroked-button type="button" style="margin-top:4px;"
                                 (click)="toggleWallet(true)">
@@ -237,7 +242,39 @@
                   </mat-card-content>
                 </mat-card>
 
-                
+                <!-- Cancellation Protection -->
+                @if (baseTotal() > 0) {
+                  <mat-card class="mb-3">
+                    <mat-card-header>
+                      <mat-card-title>🛡️ Cancellation Protection <span style="font-size:12px;font-weight:400;color:#888">(optional)</span></mat-card-title>
+                    </mat-card-header>
+                    <mat-card-content>
+                      <mat-slide-toggle [checked]="payCancellationFee()" (change)="payCancellationFee.set($event.checked)" class="mb-2">
+                        Add Cancellation Protection (+10% = ₹{{ cancellationFeeAmount() | number:'1.2-2' }})
+                      </mat-slide-toggle>
+                      <div class="policy-grid mt-2">
+                        <div class="policy-box" [class.policy-active]="!payCancellationFee()">
+                          <strong>Without Protection</strong>
+                          <ul style="margin:6px 0 0;padding-left:16px;font-size:13px;">
+                            <li>7+ days before: Full refund</li>
+                            <li>3–6 days before: 50% refund</li>
+                            <li>1–2 days before: 25% refund</li>
+                            <li>Same day / after check-in: No refund</li>
+                          </ul>
+                        </div>
+                        <div class="policy-box" [class.policy-active]="payCancellationFee()">
+                          <strong style="color:#2e7d32">✅ With Protection (₹{{ cancellationFeeAmount() | number:'1.2-2' }} extra)</strong>
+                          <ul style="margin:6px 0 0;padding-left:16px;font-size:13px;color:#2e7d32">
+                            <li>Before check-in day: Full refund</li>
+                            <li>On check-in day: 50% refund</li>
+                            <li>After check-in: No refund</li>
+                          </ul>
+                        </div>
+                      </div>
+                    </mat-card-content>
+                  </mat-card>
+                }
+
                 <!-- Price Breakdown -->
                 @if (baseTotal() > 0) {
                   <mat-card class="price-breakdown-card mb-3">
@@ -265,7 +302,12 @@
                           <span>-₹{{ walletUsedAmount() | number:'1.2-2' }}</span>
                         </div>
                       }
-                      
+                      @if (cancellationFeeAmount() > 0) {
+                        <div class="pb-row" style="color:#1565c0">
+                          <span>🛡️ Cancellation Protection</span>
+                          <span>+₹{{ cancellationFeeAmount() | number:'1.2-2' }}</span>
+                        </div>
+                      }
                       <mat-divider class="my-2" />
                       <div class="pb-row pb-total">
                         <strong>Final Amount Payable</strong>
@@ -462,8 +504,9 @@
                   @if (walletUsedAmount() > 0) {
                     <div class="sb-row" style="color:#2e7d32"><span>💰 Wallet</span><span>-₹{{ walletUsedAmount() | number:'1.2-2' }}</span></div>
                   }
-                 
-
+                  @if (cancellationFeeAmount() > 0) {
+                    <div class="sb-row" style="color:#1565c0"><span>🛡️ Cancel Protection</span><span>+₹{{ cancellationFeeAmount() | number:'1.2-2' }}</span></div>
+                  }
                   <div class="sb-row sb-total">
                     <span>Final Total</span>
                     <strong>₹{{ finalTotal() | number:'1.2-2' }}</strong>
