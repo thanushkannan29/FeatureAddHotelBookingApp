@@ -1,0 +1,209 @@
+<div class="page-wrapper">
+  <div class="container" style="max-width:900px;">
+    <div class="page-header-row">
+      <div>
+        <h1 class="section-title">My Reviews</h1>
+        <p class="section-subtitle">Share your experience with hotels you've stayed at</p>
+        @if (reviews().length > 0) {
+          <p class="contribution-summary">🏆 Your Review Contribution: {{ reviews().length * 100 }} pts</p>
+        }
+      </div>
+      @if (reviewableStays.length > 0 && !showAddForm()) {
+        <button mat-flat-button color="primary" (click)="showAddForm.set(true)">
+          <mat-icon>rate_review</mat-icon> Write a Review
+        </button>
+      }
+    </div>
+
+    <!-- F6: Add Review Form — per reservation -->
+    @if (showAddForm()) {
+      <div class="review-form-card animate-slide-in">
+        <h3 class="form-card-title">New Review</h3>
+        <form [formGroup]="addForm" (ngSubmit)="addReview()">
+
+          <!-- F6A: Select by reservation, not hotel -->
+          <mat-form-field appearance="outline" class="w-full">
+            <mat-label>Which stay are you reviewing?</mat-label>
+            <mat-icon matPrefix>hotel</mat-icon>
+            <mat-select formControlName="reservationId">
+              @for (stay of reviewableStays; track stay.reservationId) {
+                <mat-option [value]="stay.reservationId">{{ stayLabel(stay) }}</mat-option>
+              }
+            </mat-select>
+            @if (addForm.get('reservationId')?.hasError('required') && addForm.get('reservationId')?.touched) {
+              <mat-error>Please select a stay</mat-error>
+            }
+          </mat-form-field>
+
+          <div class="rating-row">
+            <label class="rating-label">Your Rating</label>
+            <div class="star-picker">
+              @for (s of stars; track s) {
+                <button type="button" class="star-btn"
+                        [class.active]="s <= (addForm.get('rating')?.value ?? 0)"
+                        (click)="addForm.patchValue({rating: s})">
+                  <mat-icon>star</mat-icon>
+                </button>
+              }
+              <span class="rating-text">{{ addForm.get('rating')?.value }}/5</span>
+            </div>
+          </div>
+
+          <mat-form-field appearance="outline" class="w-full">
+            <mat-label>Your Review</mat-label>
+            <textarea matInput formControlName="comment" rows="4"
+                      placeholder="Share your experience — what did you love?"></textarea>
+            @if (addForm.get('comment')?.hasError('required') && addForm.get('comment')?.touched) {
+              <mat-error>Please write a review</mat-error>
+            }
+            @if (addForm.get('comment')?.hasError('minlength') && addForm.get('comment')?.touched) {
+              <mat-error>At least 10 characters</mat-error>
+            }
+          </mat-form-field>
+
+          <mat-form-field appearance="outline" class="w-full">
+            <mat-label>Photo URL (optional)</mat-label>
+            <mat-icon matPrefix>image</mat-icon>
+            <input matInput formControlName="imageUrl" placeholder="https://…" />
+            <mat-hint>Add a photo from your stay</mat-hint>
+          </mat-form-field>
+
+          <div style="display:flex; gap:12px; margin-top:4px;">
+            <button mat-stroked-button type="button" (click)="showAddForm.set(false)">Cancel</button>
+            <button mat-flat-button color="primary" type="submit" [disabled]="isSaving()">
+              {{ isSaving() ? 'Posting…' : 'Post Review' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    }
+
+    <!-- Empty state -->
+    @if (reviewableStays.length === 0 && reviews().length === 0) {
+      <div class="empty-state">
+        <mat-icon class="empty-icon">hotel</mat-icon>
+        <h3>No reviews yet</h3>
+        <p>Complete a stay to write your first review</p>
+        <a mat-flat-button color="primary" routerLink="/hotels">Find Hotels</a>
+      </div>
+    }
+
+    <!-- Reviews Table -->
+    <div style="margin-top:24px;">
+      <div class="table-card">
+        @if (loading()) {
+          <div class="spinner-wrap"><mat-spinner diameter="40" /></div>
+        }
+
+        <mat-table [dataSource]="reviews()" [class.hidden]="loading()">
+
+          <!-- Hotel -->
+          <ng-container matColumnDef="hotel">
+            <mat-header-cell *matHeaderCellDef>Hotel</mat-header-cell>
+            <mat-cell *matCellDef="let r"><strong>{{ r.hotelName }}</strong></mat-cell>
+          </ng-container>
+
+          <ng-container matColumnDef="stay">
+            <mat-header-cell *matHeaderCellDef>Stay</mat-header-cell>
+            <mat-cell *matCellDef="let r">
+              <span class="stay-code">{{ r.reservationCode }}</span>
+            </mat-cell>
+          </ng-container>
+
+          <ng-container matColumnDef="rating">
+            <mat-header-cell *matHeaderCellDef>Rating</mat-header-cell>
+            <mat-cell *matCellDef="let r">
+              <div class="star-display-inline">
+                @for (s of stars; track s) {
+                  <mat-icon class="star-icon-sm" [class.filled]="s <= r.rating">star</mat-icon>
+                }
+                <span class="rating-num">{{ r.rating }}/5</span>
+              </div>
+            </mat-cell>
+          </ng-container>
+
+          <ng-container matColumnDef="comment">
+            <mat-header-cell *matHeaderCellDef>Comment</mat-header-cell>
+            <mat-cell *matCellDef="let r">
+              <span class="comment-preview" [matTooltip]="r.comment">
+                {{ r.comment.length > 60 ? (r.comment | slice:0:60) + '…' : r.comment }}
+              </span>
+            </mat-cell>
+          </ng-container>
+
+          <ng-container matColumnDef="date">
+            <mat-header-cell *matHeaderCellDef>Date</mat-header-cell>
+            <mat-cell *matCellDef="let r">
+              {{ r.createdDate | date:'MMM d, y' }}
+              <span class="contribution-badge">🏆 +100 pts</span>
+            </mat-cell>
+          </ng-container>
+
+          <ng-container matColumnDef="actions">
+            <mat-header-cell *matHeaderCellDef></mat-header-cell>
+            <mat-cell *matCellDef="let r">
+              <button mat-icon-button (click)="startEdit(r)" matTooltip="Edit">
+                <mat-icon>edit</mat-icon>
+              </button>
+              <button mat-icon-button color="warn" (click)="deleteReview(r.reviewId)" matTooltip="Delete">
+                <mat-icon>delete</mat-icon>
+              </button>
+            </mat-cell>
+          </ng-container>
+
+          <mat-header-row *matHeaderRowDef="displayedColumns"></mat-header-row>
+          <mat-row *matRowDef="let row; columns: displayedColumns;"></mat-row>
+
+          <tr class="mat-row" *matNoDataRow>
+            <td class="mat-cell empty-cell" [attr.colspan]="displayedColumns.length">No reviews yet</td>
+          </tr>
+        </mat-table>
+
+        <!-- Always in DOM -->
+        <mat-paginator
+          [length]="totalCount()"
+          [pageSize]="pageSize"
+          [pageSizeOptions]="[5, 10, 25]"
+          showFirstLastButtons
+          (page)="onPage($event)"
+        />
+      </div>
+
+      <!-- Inline edit form (shown below table) -->
+      @if (editingId(); as reviewId) {
+        <div class="review-form-card animate-slide-in" style="margin-top:16px;">
+          <h3 class="form-card-title">Edit Review</h3>
+          <form [formGroup]="editForm">
+            <div class="rating-row">
+              <label class="rating-label">Rating</label>
+              <div class="star-picker">
+                @for (s of stars; track s) {
+                  <button type="button" class="star-btn"
+                          [class.active]="s <= (editForm.get('rating')?.value ?? 0)"
+                          (click)="editForm.patchValue({rating: s})">
+                    <mat-icon>star</mat-icon>
+                  </button>
+                }
+              </div>
+            </div>
+            <mat-form-field appearance="outline" class="w-full">
+              <mat-label>Comment</mat-label>
+              <textarea matInput formControlName="comment" rows="3"></textarea>
+            </mat-form-field>
+            <mat-form-field appearance="outline" class="w-full">
+              <mat-label>Photo URL (optional)</mat-label>
+              <input matInput formControlName="imageUrl" placeholder="https://…" />
+            </mat-form-field>
+            <div style="display:flex; gap:10px; margin-top:4px;">
+              <button mat-stroked-button type="button" (click)="editingId.set(null)">Cancel</button>
+              <button mat-flat-button color="primary" type="button"
+                      [disabled]="isSaving()" (click)="saveEdit(reviewId)">
+                {{ isSaving() ? 'Saving…' : 'Save Changes' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      }
+    </div>
+  </div>
+</div>

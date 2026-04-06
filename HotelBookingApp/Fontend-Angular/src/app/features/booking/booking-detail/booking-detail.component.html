@@ -1,0 +1,207 @@
+<div class="page-wrapper">
+  <div class="container">
+    <a routerLink="/booking/list" class="back-link">
+      <mat-icon>arrow_back</mat-icon> My Bookings
+    </a>
+
+    @if (reservation(); as res) {
+      <div class="detail-layout animate-fade-in">
+
+        <!-- Main Info Card -->
+        <div class="detail-main">
+          <div class="detail-header">
+            <div>
+              <div class="reservation-code">{{ res.reservationCode }}</div>
+              <h1 class="hotel-name">{{ res.hotelName }}</h1>
+              <p class="room-type">{{ res.roomTypeName }}</p>
+            </div>
+            <span class="badge {{ statusClass(res.status) }} badge-lg">{{ res.status }}</span>
+          </div>
+
+          <!-- Stay Dates -->
+          <div class="stay-timeline">
+            <div class="timeline-point">
+              <div class="timeline-label">Check-in</div>
+              <div class="timeline-date">{{ res.checkInDate | date:'EEE, MMM d, y' }}</div>
+            </div>
+            <div class="timeline-bar">
+              <mat-icon>arrow_forward</mat-icon>
+            </div>
+            <div class="timeline-point right">
+              <div class="timeline-label">Check-out</div>
+              <div class="timeline-date">{{ res.checkOutDate | date:'EEE, MMM d, y' }}</div>
+            </div>
+          </div>
+
+          <!-- Details Grid -->
+          <div class="details-grid">
+            <div class="detail-item">
+              <span class="label">Rooms Booked</span>
+              <span class="value">{{ res.numberOfRooms }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label">Base Amount</span>
+              <span class="value amount">₹{{ res.totalAmount | number:'1.2-2' }}</span>
+            </div>
+            @if (res.gstAmount > 0) {
+              <div class="detail-item">
+                <span class="label">GST ({{ res.gstPercent }}%)</span>
+                <span class="value">₹{{ res.gstAmount | number:'1.2-2' }}</span>
+              </div>
+            }
+            @if (res.discountAmount > 0) {
+              <div class="detail-item">
+                <span class="label">🎫 Discount</span>
+                <span class="value" style="color:green">-₹{{ res.discountAmount | number:'1.2-2' }}</span>
+              </div>
+            }
+            @if (res.walletAmountUsed > 0) {
+              <div class="detail-item">
+                <span class="label">💰 Wallet Used</span>
+                <span class="value" style="color:green">-₹{{ res.walletAmountUsed | number:'1.2-2' }}</span>
+              </div>
+            }
+            <div class="detail-item">
+              <span class="label"><strong>Final Amount</strong></span>
+              <span class="value amount">
+                @if (res.finalAmount === 0 && res.walletAmountUsed > 0) {
+                  <strong style="color:#2e7d32">₹0.00 — Full payment via wallet</strong>
+                } @else {
+                  <strong>₹{{ res.finalAmount | number:'1.2-2' }}</strong>
+                }
+              </span>
+            </div>
+            <div class="detail-item">
+              <span class="label">Check-in Status</span>
+              <span class="value" [class.checked-in]="res.isCheckedIn">
+                {{ res.isCheckedIn ? '✓ Checked In' : 'Not Checked In' }}
+              </span>
+            </div>
+            <div class="detail-item">
+              <span class="label">Booked On</span>
+              <span class="value">{{ res.createdDate | date:'MMM d, y' }}</span>
+            </div>
+            
+          </div>
+
+          <!-- PDF Download -->
+          <div class="action-section">
+            <button mat-raised-button color="accent" (click)="downloadPdf()" [disabled]="isDownloading()">
+              <mat-icon>download</mat-icon>
+              {{ isDownloading() ? 'Generating...' : 'Download Booking PDF' }}
+            </button>
+          </div>
+
+          <!-- PAY NOW — shown for all Pending reservations -->
+          @if (canPayNow(res)) {
+            <div class="pay-now-banner" [class.pay-now-expired]="isExpired()">
+              <div class="pay-now-info">
+                <mat-icon [style.color]="isExpired() ? '#c62828' : '#e65100'">timer</mat-icon>
+                <div>
+                  <strong>{{ isExpired() ? 'Payment Window Closing' : 'Payment Pending' }}</strong>
+                  <p style="margin:0;font-size:13px;color:#666">
+                    @if (isExpired()) {
+                      Timer expired — complete payment now before the system cancels this reservation.
+                    } @else {
+                      Complete payment to confirm your booking.
+                      Expires in <strong style="color:#e65100">{{ timeLeft() }}</strong>
+                    }
+                  </p>
+                </div>
+              </div>
+              @if (!showPayPanel()) {
+                <button mat-raised-button color="primary" (click)="openPayPanel()" style="min-width:160px;">
+                  💳 Pay Now
+                </button>
+              }
+            </div>
+
+            <!-- Inline Payment Panel -->
+            @if (showPayPanel()) {
+              <div class="inline-pay-panel">
+                <div class="inline-pay-header">
+                  <strong>Complete Payment — ₹{{ res.finalAmount | number:'1.2-2' }}</strong>
+                  <button mat-icon-button (click)="showPayPanel.set(false)"><mat-icon>close</mat-icon></button>
+                </div>
+
+                <!-- Wallet-only case -->
+                @if (res.finalAmount <= 0) {
+                  <div class="wallet-full-msg">
+                    <mat-icon style="color:#2e7d32">account_balance_wallet</mat-icon>
+                    <span>Wallet covers the full amount. Click below to confirm.</span>
+                  </div>
+                  <button mat-raised-button color="primary" class="w-100 mt-2"
+                          (click)="payWithRazorpay(5)" [disabled]="isPaying()">
+                    @if (isPaying()) { <mat-spinner diameter="18" style="display:inline-block;margin-right:6px;" /> Processing… }
+                    @else { 💰 Confirm — Paid from Wallet }
+                  </button>
+                } @else {
+                  <!-- QR Section -->
+                  @if (qrPayment(); as qr) {
+                    <div class="qr-section">
+                      <p class="pay-option-label">Option 1 — Scan Hotel UPI QR</p>
+                      <div style="text-align:center;margin:8px 0;">
+                        <img [src]="'data:image/png;base64,' + qr.qrCodeBase64"
+                             alt="UPI QR" style="width:140px;height:140px;border:1px solid #eee;border-radius:8px;" />
+                      </div>
+                      <div style="font-size:13px;color:#555;margin-bottom:4px;">UPI ID: <strong>{{ qr.upiId }}</strong></div>
+                      <div style="font-size:13px;color:#555;margin-bottom:8px;">Amount: <strong>₹{{ qr.amount | number:'1.2-2' }}</strong></div>
+                      <button mat-raised-button color="primary" class="w-100"
+                              (click)="payManualUpi()" [disabled]="isPaying()">
+                        @if (isPaying()) { <mat-spinner diameter="18" style="display:inline-block;margin-right:6px;" /> Confirming… }
+                        @else { ✅ I've Paid via UPI — Confirm Booking }
+                      </button>
+                    </div>
+                    <mat-divider style="margin:16px 0;" />
+                  }
+
+                  <!-- Razorpay Options -->
+                  <p class="pay-option-label">Option 2 — Pay via Razorpay</p>
+                  <div class="pay-method-grid">
+                    <button mat-raised-button (click)="payWithRazorpay(3)" [disabled]="isPaying()" class="pay-method-btn">
+                      📱 UPI
+                    </button>
+                    <button mat-raised-button (click)="payWithRazorpay(1)" [disabled]="isPaying()" class="pay-method-btn">
+                      💳 Credit Card
+                    </button>
+                    <button mat-raised-button (click)="payWithRazorpay(2)" [disabled]="isPaying()" class="pay-method-btn">
+                      💳 Debit Card
+                    </button>
+                    <button mat-raised-button (click)="payWithRazorpay(4)" [disabled]="isPaying()" class="pay-method-btn">
+                      🏦 Net Banking
+                    </button>
+                  </div>
+                }
+              </div>
+            }
+          }
+
+          
+
+          <!-- Assigned Rooms -->
+          @if (res.rooms.length > 0) {
+            <div class="assigned-rooms">
+              <h4>Assigned Rooms</h4>
+              <div class="room-tags">
+                @for (room of res.rooms; track room.roomId) {
+                  <div class="room-tag">
+                    <mat-icon>meeting_room</mat-icon>
+                    Room {{ room.roomNumber }}
+                    <span class="floor">Floor {{ room.floor }}</span>
+                  </div>
+                }
+              </div>
+            </div>
+          }
+
+          
+
+      </div>
+    } @else {
+      <div class="empty-state">
+        <mat-icon class="empty-icon">search</mat-icon>
+        <h3>Loading reservation…</h3>
+      </div>
+    }
+  </div>
+</div>
