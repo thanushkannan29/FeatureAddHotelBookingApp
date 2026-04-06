@@ -41,6 +41,29 @@ namespace HotelBookingAppWebApi.Services
 
         // ── PUBLIC API ────────────────────────────────────────────────────────
 
+        public async Task<ReviewResponseDto> AddReviewAsync(Guid userId, CreateReviewDto dto)
+        {
+            await _unitOfWork.BeginTransactionAsync();
+            try
+            {
+                await EnsureHotelExistsAsync(dto.HotelId);
+                var reservation = await GetCompletedReservationOrThrowAsync(userId, dto);
+                await EnsureNotAlreadyReviewedAsync(dto.ReservationId);
+
+                var review = BuildReview(userId, dto);
+                await _reviewRepo.AddAsync(review);
+                await _walletService.CreditAsync(userId, ReviewRewardAmount, "Review contribution reward");
+                await _unitOfWork.CommitAsync();
+
+                return MapToDto(review, reservation.ReservationCode);
+            }
+            catch
+            {
+                await _unitOfWork.RollbackAsync();
+                throw;
+            }
+        }
+
         public async Task<ReviewResponseDto> UpdateReviewAsync(
             Guid userId, Guid reviewId, UpdateReviewDto dto)
         {
@@ -63,7 +86,29 @@ namespace HotelBookingAppWebApi.Services
             }
         }
 
-    
+        public async Task<bool> DeleteReviewAsync(Guid userId, Guid reviewId)
+        {
+            await _unitOfWork.BeginTransactionAsync();
+            try
+            {
+                var review = await _reviewRepo.GetAsync(reviewId)
+                    ?? throw new NotFoundException("Review not found.");
+                EnsureReviewOwnership(review, userId);
+
+                await _walletService.DebitAsync(review.UserId, ReviewRewardAmount,
+                    "Review contribution reversed on deletion");
+                var deleted = await _reviewRepo.DeleteAsync(reviewId);
+                await _unitOfWork.CommitAsync();
+
+                return deleted is not null;
+            }
+            catch
+            {
+                await _unitOfWork.RollbackAsync();
+                throw;
+            }
+        }
+
         public async Task<PagedReviewResponseDto> GetReviewsByHotelAsync(
             Guid hotelId, int page, int pageSize)
         {

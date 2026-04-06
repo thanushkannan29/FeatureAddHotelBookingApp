@@ -158,7 +158,162 @@ namespace HotelBookingAppWebApi.Services
         }
 
         // ── CALCULATE PRICING (GST + PROMO + WALLET) ──────────────────────────
-        
+        private async Task<PricingResult> CalculatePricingAsync(Guid userId, CreateReservationDto dto, Hotel hotel, decimal totalAmount)
+        {
+            var gstPercent = hotel.GstPercent;
+            var gstAmount = Math.Round(totalAmount * gstPercent / 100, 2);
+
+            decimal discountPercent = 0;
+            decimal discountAmount = 0;
+
+            if (!string.IsNullOrWhiteSpace(dto.PromoCodeUsed))
+            {
+                var promoResult = await _promoCodeService.ValidateAsync(userId, new Models.DTOs.PromoCode.ValidatePromoCodeDto
+                {
+                    Code = dto.PromoCodeUsed,
+                    HotelId = dto.HotelId,
+                    TotalAmount = totalAmount
+                });
+
+                if (promoResult.IsValid)
+                {
+                    discountPercent = promoResult.DiscountPercent;
+                    discountAmount = promoResult.DiscountAmount;
+                }
+            }
+
+            var cancellationFeeAmount = dto.PayCancellationFee
+                ? Math.Round(totalAmount * 0.10m, 2)
+                : 0m;
+
+            var walletUsed = 0m;
+            if (dto.WalletAmountToUse > 0)
+            {
+                var maxWallet = Math.Max(0, totalAmount + gstAmount - discountAmount + cancellationFeeAmount);
+                walletUsed = Math.Min(dto.WalletAmountToUse, maxWallet);
+            }
+
+            var finalAmount = Math.Max(0, totalAmount + gstAmount - discountAmount - walletUsed + cancellationFeeAmount);
+
+            return new PricingResult
+            {
+                TotalAmount = totalAmount,
+                GstPercent = gstPercent,
+                GstAmount = gstAmount,
+                DiscountPercent = discountPercent,
+                DiscountAmount = discountAmount,
+                WalletAmountUsed = walletUsed,
+                FinalAmount = finalAmount,
+                CancellationFeePaid = dto.PayCancellationFee,
+                CancellationFeeAmount = cancellationFeeAmount
+            };
+        }
+
+        // ── ASSIGN ROOMS ──────────────────────────────────────────────────────
+        private async Task<List<Room>> AssignRoomsAsync(CreateReservationDto dto, List<DateOnly> dates)
+        {
+            // Get rooms already booked for overlapping dates
+            var bookedRoomIds = await _reservationRoomRepo.GetQueryable()
+                .Where(rr =>
+                    rr.RoomTypeId == dto.RoomTypeId &&
+                    rr.Reservation!.HotelId == dto.HotelId &&
+                    (rr.Reservation.Status == ReservationStatus.Pending ||
+                     rr.Reservation.Status == ReservationStatus.Confirmed) &&
+                    rr.Reservation.CheckInDate < dto.CheckOutDate &&
+                    rr.Reservation.CheckOutDate > dto.CheckInDate)
+                .Select(rr => rr.RoomId)
+                .Distinct()
+                .ToListAsync();
+
+            List<Room> assignedRooms;
+
+            if (dto.SelectedRoomIds != null && dto.SelectedRoomIds.Count > 0)
+            {
+                if (dto.SelectedRoomIds.Count != dto.NumberOfRooms)
+                    throw new ValidationException("Selected room count must match the requested number of rooms.");
+
+                // Filter out any already-booked rooms
+                var conflicting = dto.SelectedRoomIds.Intersect(bookedRoomIds).ToList();
+                if (conflicting.Count > 0)
+                    throw new ValidationException("One or more selected rooms are already booked for the requested dates.");
+
+                assignedRooms = await _roomRepo.GetQueryable()
+                    .Where(r => dto.SelectedRoomIds.Contains(r.RoomId) &&
+                                r.RoomTypeId == dto.RoomTypeId &&
+                                r.HotelId == dto.HotelId &&
+                                r.IsActive)
+                    .ToListAsync();
+
+                if (assignedRooms.Count != dto.NumberOfRooms)
+                    throw new ValidationException("One or more selected rooms are invalid or unavailable.");
+            }
+            else
+            {
+                assignedRooms = await _roomRepo.GetQueryable()
+                    .Where(r => r.RoomTypeId == dto.RoomTypeId &&
+                                r.HotelId == dto.HotelId &&
+                                r.IsActive &&
+                                !bookedRoomIds.Contains(r.RoomId))
+                    .Take(dto.NumberOfRooms)
+                    .ToListAsync();
+
+                if (assignedRooms.Count < dto.NumberOfRooms)
+                    throw new InsufficientInventoryException("Not enough available rooms for the requested dates.");
+            }
+
+            return assignedRooms;
+        }
+
+        // ── SAVE RESERVATION ──────────────────────────────────────────────────
+        private async Task<Reservation> SaveReservationAsync(
+            Guid userId, CreateReservationDto dto, PricingResult pricing,
+            List<Room> rooms, List<DateOnly> dates, List<RoomTypeInventory> inventories)
+        {
+            var reservation = new Reservation
+            {
+                ReservationId = Guid.NewGuid(),
+                ReservationCode = GenerateCode(),
+                UserId = userId,
+                HotelId = dto.HotelId,
+                CheckInDate = dto.CheckInDate,
+                CheckOutDate = dto.CheckOutDate,
+                TotalAmount = pricing.TotalAmount,
+                GstPercent = pricing.GstPercent,
+                GstAmount = pricing.GstAmount,
+                DiscountPercent = pricing.DiscountPercent,
+                DiscountAmount = pricing.DiscountAmount,
+                WalletAmountUsed = pricing.WalletAmountUsed,
+                PromoCodeUsed = dto.PromoCodeUsed,
+                FinalAmount = pricing.FinalAmount,
+                CancellationFeePaid = pricing.CancellationFeePaid,
+                CancellationFeeAmount = pricing.CancellationFeeAmount,
+                Status = ReservationStatus.Pending,
+                IsCheckedIn = false,
+                CreatedDate = DateTime.UtcNow,
+                ExpiryTime = DateTime.UtcNow.AddMinutes(10)
+            };
+
+            await _reservationRepo.AddAsync(reservation);
+
+            var pricePerNight = pricing.TotalAmount / dates.Count / rooms.Count;
+            foreach (var room in rooms)
+            {
+                await _reservationRoomRepo.AddAsync(new ReservationRoom
+                {
+                    ReservationRoomId = Guid.NewGuid(),
+                    ReservationId = reservation.ReservationId,
+                    RoomTypeId = dto.RoomTypeId,
+                    RoomId = room.RoomId,
+                    PricePerNight = pricePerNight
+                });
+            }
+
+            foreach (var inv in inventories)
+                inv.ReservedInventory += dto.NumberOfRooms;
+
+            return reservation;
+        }
+
         // ── PROCESS WALLET DEDUCTION ──────────────────────────────────────────
         private async Task ProcessWalletDeductionAsync(Guid userId, PricingResult pricing, string reservationCode)
         {
@@ -284,7 +439,108 @@ namespace HotelBookingAppWebApi.Services
         }
 
         // ── CANCEL RESERVATION ────────────────────────────────────────────────
-        
+        public async Task<bool> CancelReservationAsync(Guid userId, string code, string reason)
+        {
+            await _unitOfWork.BeginTransactionAsync();
+            try
+            {
+                var res = await _reservationRepo.GetQueryable()
+                    .Include(r => r.ReservationRooms)
+                    .Include(r => r.Transactions)
+                    .FirstOrDefaultAsync(r => r.ReservationCode == code && r.UserId == userId)
+                    ?? throw new NotFoundException("Reservation not found.");
+
+                if (res.Status == ReservationStatus.Cancelled)
+                    throw new ReservationFailedException("Reservation is already cancelled.");
+                if (res.Status == ReservationStatus.Completed)
+                    throw new ValidationException("Completed reservations cannot be cancelled.");
+
+                var dates = GetDateRange(res.CheckInDate, res.CheckOutDate);
+                var roomTypeId = res.ReservationRooms!.First().RoomTypeId;
+                var inventories = await _inventoryRepo.GetQueryable()
+                    .Where(i => i.RoomTypeId == roomTypeId && dates.Contains(i.Date))
+                    .ToListAsync();
+
+                var roomCount = res.ReservationRooms?.Count ?? 0;
+                foreach (var inv in inventories)
+                    inv.ReservedInventory = Math.Max(0, inv.ReservedInventory - roomCount);
+
+                res.Status = ReservationStatus.Cancelled;
+                res.CancelledDate = DateTime.UtcNow;
+                res.CancellationReason = reason;
+
+                await _unitOfWork.CommitAsync();
+
+                var hasPaid = res.Transactions?.Any(t => t.Status == PaymentStatus.Success) ?? false;
+                if (hasPaid)
+                {
+                    var today = DateOnly.FromDateTime(DateTime.Now); // local date (IST)
+                    var daysUntilCheckIn = res.CheckInDate.DayNumber - today.DayNumber;
+
+                    decimal refundPercent;
+                    string refundNote;
+
+                    // ── AFTER CHECK-IN: no refund regardless of protection ──────────────
+                    if (res.IsCheckedIn || daysUntilCheckIn < 0)
+                    {
+                        refundPercent = 0;
+                        refundNote = "No refund — reservation already checked in or stay has passed.";
+                    }
+                    // ── WITH CANCELLATION PROTECTION ────────────────────────────────────
+                    else if (res.CancellationFeePaid)
+                    {
+                        if (daysUntilCheckIn > 0)
+                        {
+                            // Before check-in day: full refund (protection covers this)
+                            refundPercent = 100;
+                            refundNote = "Full refund — cancellation protection active, cancelled before check-in day.";
+                        }
+                        else
+                        {
+                            // On check-in day: 50% refund (protection gives partial benefit)
+                            refundPercent = 50;
+                            refundNote = "50% refund — cancelled on check-in day (protection provides partial refund).";
+                        }
+                    }
+                    // ── WITHOUT PROTECTION: standard tiered policy ───────────────────────
+                    else
+                    {
+                        if (daysUntilCheckIn >= 7)
+                        {
+                            refundPercent = 100;
+                            refundNote = "Full refund — cancelled 7+ days before check-in.";
+                        }
+                        else if (daysUntilCheckIn >= 3)
+                        {
+                            refundPercent = 50;
+                            refundNote = "50% refund — cancelled 3–6 days before check-in.";
+                        }
+                        else if (daysUntilCheckIn >= 1)
+                        {
+                            refundPercent = 25;
+                            refundNote = "25% refund — cancelled 1–2 days before check-in.";
+                        }
+                        else
+                        {
+                            // Same day (daysUntilCheckIn == 0)
+                            refundPercent = 0;
+                            refundNote = "No refund — cancelled on check-in day.";
+                        }
+                    }
+
+                    if (refundPercent > 0)
+                    {
+                        var refundAmount = Math.Round(res.TotalAmount * (refundPercent / 100m), 2);
+                        await _walletService.CreditAsync(userId, refundAmount,
+                            $"Refund ({refundNote}) for {res.ReservationCode}");
+                    }
+                }
+
+                return true;
+            }
+            catch { await _unitOfWork.RollbackAsync(); throw; }
+        }
+
         // ── COMPLETE RESERVATION (Admin) ──────────────────────────────────────
         public async Task<bool> CompleteReservationAsync(string code)
         {
